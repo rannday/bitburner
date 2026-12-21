@@ -1,0 +1,14 @@
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Go
+bin/
+dist/
+*.test
+*.out
+coverage.*
+
+tmp/
