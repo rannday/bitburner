@@ -1,7 +1,7 @@
 const CONFIG = {
   spacing: 100,
   homeReserve: 128,
-  maxActiveBatches: 5000,
+  maxActiveBatches: 10000,
   replanInterval: 60000,
   maxTargets: 0,
 
