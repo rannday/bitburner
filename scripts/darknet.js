@@ -1,4 +1,10 @@
 // Darknet crawler/spreader for Bitburner 3.x
+const STATUS_PORT = 940215;
+const STATUS_KIND = "bbrs-darknet-status-v1";
+const STATUS_INTERVAL = 15_000;
+const STATUS_STALE = 90_000;
+const STOP_PORT = 940216;
+const STOP_KIND = "bbrs-darknet-stop-v1";
 
 /** @param {NS} ns */
 export async function main(ns) {
@@ -15,9 +21,25 @@ export async function main(ns) {
     ["phish", false],
     ["verbose", false],
     ["tail", false],
+    ["child", false],
+    ["generation", 0],
   ]);
 
-  if (opts.tail) ns.ui.openTail();
+  for (const name of ["delay", "summary", "retry", "tries-per-host", "max-factorios-length", "child-threads"]) {
+    if (!Number.isSafeInteger(Number(opts[name])) || Number(opts[name]) < 1) {
+      ns.tprint(`Invalid --${name}: expected a positive integer.`);
+      return;
+    }
+  }
+
+  if (!opts.child || opts.tail) ns.ui.openTail();
+  opts.generation = opts.child ? Number(opts.generation) : Date.now();
+
+  function stopRequested() {
+    const signal = ns.port.peek(STOP_PORT);
+    return signal?.kind === STOP_KIND && signal.time >= opts.generation;
+  }
+  opts.stopRequested = stopRequested;
 
   const script = ns.getScriptName();
   const passFile = "/darknet-passwords.txt";
@@ -29,7 +51,8 @@ export async function main(ns) {
     crackPos: new Map(),
     ramAt: new Map(),
     openedCaches: new Set(),
-    spreadOk: new Set(),
+    reports: new Map(),
+    lastReport: 0,
     lastSummary: 0,
     stats: {
       loops: 0,
@@ -48,6 +71,10 @@ export async function main(ns) {
   log(ns, `darknet.js started on ${ns.getHostname()}`);
 
   while (true) {
+    if (stopRequested()) {
+      log(ns, "cleanup requested; stopping");
+      return;
+    }
     state.stats.loops++;
 
     await localMaintenance(ns, state, opts);
@@ -56,16 +83,21 @@ export async function main(ns) {
     state.stats.probes++;
 
     for (const host of neighbors) {
+      if (stopRequested()) return;
       const details = getDetails(ns, host);
       if (!isUsableNeighbor(details)) continue;
 
       const authed = await ensureSession(ns, host, details, passFile, state, opts);
+      if (stopRequested()) return;
       if (!authed) continue;
 
       await freeNeighborRam(ns, host, state, opts);
+      if (stopRequested()) return;
       await spread(ns, host, script, passFile, state, opts);
     }
 
+    publishStatus(ns, state, opts);
+    if (!opts.child) collectStatus(ns, state);
     printSummary(ns, state, opts);
 
     try {
@@ -143,7 +175,7 @@ async function ensureSession(ns, host, details, passFile, state, opts) {
     state.authOk.add(host);
     state.authFailAt.delete(host);
     state.stats.unlocked++;
-    log(ns, `unlocked: ${host} model=${details.modelId} pass="${result.password}"`);
+    log(ns, `unlocked: ${host} model=${details.modelId}`);
     return true;
   }
 
@@ -193,6 +225,7 @@ async function crackHost(ns, host, details, state, opts) {
     const end = Math.min(10 ** length, start + maxTries);
 
     for (let i = start; i < end; i++) {
+      if (opts.stopRequested()) return { ok: false, password: "", tried };
       const pass = String(i).padStart(length, "0");
       const ok = await tryAuth(ns, host, pass);
       tried++;
@@ -242,23 +275,24 @@ function crackKey(host, details) {
 }
 
 async function spread(ns, host, script, passFile, state, opts) {
-  if (state.spreadOk.has(host)) return;
-  if (isRunning(ns, host, script)) {
-    state.spreadOk.add(host);
-    return;
-  }
+  if (isRunning(ns, host, script)) return;
 
   const files = [script];
   if (ns.fileExists(passFile, ns.getHostname())) files.push(passFile);
 
   try {
-    await ns.scp(files, host);
+    if (!ns.scp(files, host)) {
+      vlog(ns, opts, `copy-failed: ${host}`);
+      return;
+    }
   } catch {
     return;
   }
 
   try {
     const args = [
+      "--child",
+      "--generation", Number(opts.generation),
       "--delay", Number(opts.delay),
       "--summary", Number(opts.summary),
       "--retry", Number(opts.retry),
@@ -277,7 +311,6 @@ async function spread(ns, host, script, passFile, state, opts) {
     );
 
     if (pid > 0) {
-      state.spreadOk.add(host);
       state.stats.spread++;
       log(ns, `spread: ${host} pid=${pid}`);
     }
@@ -400,6 +433,45 @@ function printSummary(ns, state, opts) {
       `failedHosts=${state.authFailAt.size}`,
     ].join(" | "),
   );
+
+  if (!opts.child) {
+    const active = [...state.reports.values()].filter(report => now - report.time <= STATUS_STALE);
+    const totals = { unlocked: 0, spread: 0, ram: 0, caches: 0, authAttempts: 0, failedHosts: 0 };
+    for (const report of active) {
+      for (const key of Object.keys(totals)) totals[key] += report.stats[key] || 0;
+    }
+    ns.print(`network | reporting=${active.length} | unlocked=${totals.unlocked} | spread=${totals.spread} | ram=${totals.ram} | caches=${totals.caches} | authAttempts=${totals.authAttempts} | failedHosts=${totals.failedHosts} (active instance totals)`);
+    for (const report of active) {
+      ns.print(`  ${report.host} pid=${report.pid} loops=${report.stats.loops} unlocked=${report.stats.unlocked} spread=${report.stats.spread} caches=${report.stats.caches} failures=${report.stats.failedHosts} age=${Math.floor((now - report.time) / 1000)}s`);
+    }
+  }
+}
+
+function publishStatus(ns, state, opts) {
+  const now = Date.now();
+  if (now - state.lastReport < STATUS_INTERVAL) return;
+  state.lastReport = now;
+  const report = { kind: STATUS_KIND, host: ns.getHostname(), pid: ns.pid, time: now, stats: { ...state.stats } };
+  if (opts.child) ns.port.tryWrite(STATUS_PORT, report);
+  else state.reports.set(`${report.host}:${report.pid}`, report);
+}
+
+function collectStatus(ns, state) {
+  while (!ns.port.isEmpty(STATUS_PORT)) {
+    const report = ns.port.peek(STATUS_PORT);
+    if (!report || report.kind !== STATUS_KIND) {
+      ns.print(`WARNING: status port ${STATUS_PORT} is in use by another script.`);
+      break;
+    }
+    ns.port.read(STATUS_PORT);
+    if (typeof report.host === "string" && Number.isFinite(report.pid) && Number.isFinite(report.time) && report.stats) {
+      state.reports.set(`${report.host}:${report.pid}`, report);
+    }
+  }
+  const now = Date.now();
+  for (const [key, report] of state.reports) {
+    if (now - report.time > STATUS_STALE) state.reports.delete(key);
+  }
 }
 
 function fmtRam(ns, ram) {

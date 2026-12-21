@@ -1,9 +1,3 @@
-const SCRIPT = {
-  H: "jit-hack.js",
-  G: "jit-grow.js",
-  W: "jit-weaken.js"
-};
-
 const CONFIG = {
   spacing: 100,
   homeReserve: 128,
@@ -28,6 +22,7 @@ const CONFIG = {
 
   maxLaunchesPerTick: 24,
   maxPrepTargets: 6,
+  maxIdlePrepTargets: 24,
 
   launchLead: 200,
   completionGrace: 500,
@@ -61,6 +56,14 @@ const EPS = 1e-8;
 export async function main(ns) {
   ns.disableLog("ALL");
   ns.ui.openTail();
+
+  const scriptName = ns.getScriptName();
+  const directory = scriptName.slice(0, scriptName.lastIndexOf("/") + 1);
+  const SCRIPT = {
+    H: `${directory}jit-hack.js`,
+    G: `${directory}jit-grow.js`,
+    W: `${directory}jit-weaken.js`
+  };
 
   const cfg = {
     ...CONFIG
@@ -240,6 +243,18 @@ export async function main(ns) {
       waitingForWorkers = true;
     }
     await ns.sleep(1000);
+  }
+
+  const maintenance = `${directory}jit-maintenance.js`;
+  const existingMaintenance = ns.ps("home").find(p => p.filename === maintenance);
+  if (!existingMaintenance) {
+    if (!ns.fileExists(maintenance, "home")) {
+      ns.tprint(`WARNING: ${maintenance} is missing on home; network maintenance is not running.`);
+    } else if (!ns.exec(maintenance, "home", 1, "auto")) {
+      ns.tprint(`WARNING: could not start ${maintenance} on home; check available RAM.`);
+    }
+  } else if (String(existingMaintenance.args[0] ?? "").toLowerCase() !== "auto") {
+    ns.tprint(`WARNING: existing ${maintenance} was left running with its current backdoor setting.`);
   }
 
   ns.atExit(() => {
@@ -1839,9 +1854,15 @@ export async function main(ns) {
       s => s.active.length > 0
     ).length;
 
+    // Use spare capacity to prepare more targets concurrently. Fall back to
+    // the smaller limit as RAM approaches the requested utilization.
+    const prepLimit = utilization < cfg.targetUtilization
+      ? cfg.maxIdlePrepTargets
+      : cfg.maxPrepTargets;
+
     let availablePrep = Math.max(
       0,
-      cfg.maxPrepTargets - busyPrep
+      prepLimit - busyPrep
     );
 
     for (const s of prepping) {
@@ -1855,9 +1876,10 @@ export async function main(ns) {
 
       if (s.active.length) continue;
 
-      const budget =
-        totalFree /
-        Math.max(1, availablePrep);
+      const waiting = prepping.filter(
+        target => target.active.length === 0 && Date.now() >= target.retryAt
+      ).length;
+      const budget = totalFree / Math.max(1, Math.min(availablePrep, waiting));
 
       if (
         budget <
@@ -2008,6 +2030,16 @@ export async function main(ns) {
       `${cfg.maxActiveBatches} ` +
       `Spacing: ${gap}ms`
     );
+
+    const readyTargets = [...targets.values()].filter(s => s.wanted && s.mode === "RUN");
+    const slotWaiting = readyTargets.filter(s => {
+      const d = durations(s.host);
+      const earliest = now + Math.max(d.H, d.G, d.W) + cfg.launchLead;
+      return s.nextFinish - earliest > Math.max(interval, 500);
+    }).length;
+    const busyPrep = [...targets.values()].filter(s => s.wanted && s.mode === "PREP" && s.active.length > 0).length;
+    const prepLimit = utilization < cfg.targetUtilization ? cfg.maxIdlePrepTargets : cfg.maxPrepTargets;
+    ns.print(`Schedule: slot-wait=${slotWaiting}/${readyTargets.length} prep-active=${busyPrep}/${prepLimit} batch-interval=${interval}ms`);
 
     ns.print(
       `Launched: ${stats.launched} ` +

@@ -4,12 +4,14 @@ export async function main(ns) {
   ns.clearLog();
 
   const flags = ns.flags([
-    ["script", "stonks.js"],
+    ["script", ""],
     ["no-tail", false],
     ["debug", false],
   ]);
 
-  const targetScript = String(flags.script);
+  const scriptName = ns.getScriptName();
+  const directory = scriptName.slice(0, scriptName.lastIndexOf("/") + 1);
+  const targetScript = String(flags.script || `${directory}stonks.js`);
   const noTail = Boolean(flags["no-tail"]);
   const debug = Boolean(flags.debug);
 
@@ -20,17 +22,45 @@ export async function main(ns) {
     } catch {}
   }
 
+  await liquidate(ns, targetScript, debug);
+}
+
+/** Stop the trader and sell all positions. Returns true only on verified success. */
+export async function liquidate(ns, targetScript = "stonks.js", debug = false) {
+
   ns.print("=== liquidate.js ===");
   ns.tprint(`liquidate.js: stopping ${targetScript} and liquidating stock positions`);
 
-  const servers = scanAllServers(ns);
+  let servers;
+  try {
+    servers = scanAllServers(ns);
+  } catch (e) {
+    ns.tprint(`ERROR: Cannot scan network; liquidation aborted: ${String(e)}`);
+    return false;
+  }
 
-  const killed = killScriptEverywhere(ns, servers, targetScript, debug);
+  const stopped = killScriptEverywhere(ns, servers, targetScript, debug);
+  const killed = stopped.killed;
   ns.print(`Killed ${killed} running ${targetScript} process(es).`);
   ns.tprint(`Killed ${killed} running ${targetScript} process(es).`);
 
   // Give killed scripts a moment to exit so they cannot immediately rebuy.
   await ns.sleep(250);
+
+  for (const host of servers) {
+    try {
+      if (ns.ps(host).some(proc => proc.filename === targetScript)) {
+        stopped.errors.push(`${targetScript} is still running on ${host}`);
+      }
+    } catch (e) {
+      stopped.errors.push(`Cannot verify processes on ${host}: ${String(e)}`);
+    }
+  }
+  if (stopped.errors.length) {
+    for (const error of stopped.errors) ns.tprint(`ERROR: ${error}`);
+    ns.tprint("Liquidation aborted because the trader could not be verified stopped.");
+    return false;
+  }
 
   const result = liquidateStocks(ns, debug);
 
@@ -41,7 +71,10 @@ export async function main(ns) {
   ns.print(`Gross returned:        ${money(result.grossReturned)}`);
   ns.print(`Cash now:              ${money(ns.getServerMoneyAvailable("home"))}`);
 
-  ns.tprint(`Liquidation complete. Sold ${result.longCount} long(s), covered ${result.shortCount} short(s), gross returned ${money(result.grossReturned)}.`);
+  for (const error of result.errors) ns.tprint(`ERROR: ${error}`);
+  const status = result.errors.length ? "Liquidation incomplete" : "Liquidation complete";
+  ns.tprint(`${status}. Sold ${result.longCount} long(s), covered ${result.shortCount} short(s), gross returned ${money(result.grossReturned)}.`);
+  return result.errors.length === 0;
 }
 
 function scanAllServers(ns) {
@@ -63,6 +96,7 @@ function scanAllServers(ns) {
 
 function killScriptEverywhere(ns, servers, targetScript, debug) {
   let killed = 0;
+  const errors = [];
 
   for (const host of servers) {
     let processes = [];
@@ -70,7 +104,7 @@ function killScriptEverywhere(ns, servers, targetScript, debug) {
     try {
       processes = ns.ps(host);
     } catch (e) {
-      if (debug) ns.print(`ps failed on ${host}: ${String(e)}`);
+      errors.push(`Cannot inspect processes on ${host}: ${String(e)}`);
       continue;
     }
 
@@ -78,18 +112,18 @@ function killScriptEverywhere(ns, servers, targetScript, debug) {
       if (proc.filename !== targetScript) continue;
 
       try {
-        const ok = ns.kill(proc.filename, host, ...proc.args);
+        const ok = ns.kill(proc.pid);
         if (ok) {
           killed++;
           ns.print(`Killed ${proc.filename} on ${host} args=[${proc.args.join(", ")}]`);
-        }
+        } else if (ns.isRunning(proc.pid)) errors.push(`Could not stop ${proc.filename} on ${host} (PID ${proc.pid})`);
       } catch (e) {
-        if (debug) ns.print(`kill failed for ${proc.filename} on ${host}: ${String(e)}`);
+        errors.push(`Cannot stop ${proc.filename} on ${host}: ${String(e)}`);
       }
     }
   }
 
-  return killed;
+  return { killed, errors };
 }
 
 function liquidateStocks(ns, debug) {
@@ -99,6 +133,7 @@ function liquidateStocks(ns, debug) {
     longCount: 0,
     shortCount: 0,
     grossReturned: 0,
+    errors: [],
   };
 
   let symbols = [];
@@ -106,7 +141,7 @@ function liquidateStocks(ns, debug) {
   try {
     symbols = S.getSymbols();
   } catch (e) {
-    ns.tprint(`ERROR: Could not read stock symbols. Do you have stock market API access? ${String(e)}`);
+    result.errors.push(`Could not read stock symbols. Do you have stock market API access? ${String(e)}`);
     return result;
   }
 
@@ -116,7 +151,7 @@ function liquidateStocks(ns, debug) {
     try {
       pos = S.getPosition(sym);
     } catch (e) {
-      if (debug) ns.print(`getPosition failed for ${sym}: ${String(e)}`);
+      result.errors.push(`Cannot read position for ${sym}: ${String(e)}`);
       continue;
     }
 
@@ -135,9 +170,11 @@ function liquidateStocks(ns, debug) {
           result.grossReturned += expectedGain;
 
           ns.print(`SELL LONG ${sym.padEnd(6)} shares=${shares(longShares)} price=${money(salePrice)} returned=${money(expectedGain)} pnl=${money(pnl)}`);
+        } else {
+          result.errors.push(`Sale failed for long ${sym}`);
         }
       } catch (e) {
-        ns.print(`ERROR selling long ${sym}: ${String(e)}`);
+        result.errors.push(`Cannot sell long ${sym}: ${String(e)}`);
       }
     }
 
@@ -151,10 +188,21 @@ function liquidateStocks(ns, debug) {
           result.grossReturned += expectedGain;
 
           ns.print(`COVER SHORT ${sym.padEnd(6)} shares=${shares(shortShares)} price=${money(salePrice)} returned=${money(expectedGain)} avg=${money(shortAvg)}`);
+        } else {
+          result.errors.push(`Cover failed for short ${sym}`);
         }
       } catch (e) {
-        ns.print(`ERROR covering short ${sym}: ${String(e)}`);
+        result.errors.push(`Cannot cover short ${sym}: ${String(e)}`);
       }
+    }
+
+    try {
+      const [remainingLong, , remainingShort] = S.getPosition(sym);
+      if (remainingLong > 0 || remainingShort > 0) {
+        result.errors.push(`${sym} still has ${remainingLong} long and ${remainingShort} short shares`);
+      }
+    } catch (e) {
+      result.errors.push(`Cannot verify position for ${sym}: ${String(e)}`);
     }
   }
 

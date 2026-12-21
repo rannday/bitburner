@@ -1,18 +1,17 @@
-const WORKERS = [
-  "jit-hack.js",
-  "jit-grow.js",
-  "jit-weaken.js"
-];
-
 const DEFAULT_SCAN_INTERVAL = 15000;
 
 /** @param {NS} ns */
 export async function main(ns) {
   ns.disableLog("ALL");
+  const scriptName = ns.getScriptName();
+  const directory = scriptName.slice(0, scriptName.lastIndexOf("/") + 1);
+  const WORKERS = ["jit-hack.js", "jit-grow.js", "jit-weaken.js"].map(name => directory + name);
 
-  const backdoors =
-    String(ns.args[0] ?? false)
-      .toLowerCase() === "true";
+  const backdoorMode = String(ns.args[0] ?? "auto").toLowerCase();
+  const reset = ns.getResetInfo();
+  const backdoors = backdoorMode === "true" ||
+    (backdoorMode === "auto" &&
+      (reset.currentNode === 4 || reset.ownedSF.has(4)));
 
   const interval = Number(
     ns.args[1] ?? DEFAULT_SCAN_INTERVAL

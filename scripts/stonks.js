@@ -5,110 +5,24 @@ export async function main(ns) {
   ns.disableLog("ALL");
   ns.clearLog();
 
-  const flags = ns.flags([
-    ["mode", "normal"],
-
-    ["reserve", -1],
-    ["max-portfolio", -1],
-    ["max-per-stock", -1],
-    ["buy", -1],
-    ["sell", -1],
-    ["strong-buy", -1],
-    ["weak-sell", -1],
-
-    ["shorts", false],
-    ["short-buy", -1],
-    ["short-sell", -1],
-
-    ["min-trade", -1],
-    ["min-shares", 10],
-    ["max-buy-per-cycle", -1],
-
-    ["rotate", true],
-    ["take-profit", false],
-    ["take-profit-pct", 0.35],
-    ["stop-loss", true],
-    ["stop-loss-pct", 0.08],
-
-    ["top-up", true],
-    ["top-up-buy", -1],
-    ["underinvested-threshold", -1],
-    ["underinvested-buy-bonus", -1],
-    ["underinvested-cycle-bonus", -1],
-    ["capacity-deploy", true],
-    ["capacity-buy", -1],
-    ["capacity-cycle-bonus", -1],
-
-    ["cycle-ms", 6000],
-    ["auto-upgrade", true],
-    ["liquidate", false],
-    ["no-tail", false],
-    ["debug", false],
-
-    ["show-watch", false],
-    ["show-trades", false],
-    ["show-diagnostics", true],
-    ["max-positions", 12],
-    ["max-watch", 6],
-    ["max-trades", 4],
-    ["positions-sort", "value"],
-    ["min-position-value", 0],
-  ]);
-
-  const mode = String(flags.mode).toLowerCase();
-  const preset = getPreset(mode);
-
+  const reset = ns.getResetInfo();
   const CFG = {
-    mode,
-    reserve: pickNum(flags.reserve, preset.reserve),
-    maxPortfolio: clamp(pickNum(flags["max-portfolio"], preset.maxPortfolio), 0.01, 1),
-    maxPerStock: clamp(pickNum(flags["max-per-stock"], preset.maxPerStock), 0.01, 1),
-
-    buy: clamp(pickNum(flags.buy, preset.buy), 0.501, 0.999),
-    sell: clamp(pickNum(flags.sell, preset.sell), 0.501, 0.999),
-    strongBuy: clamp(pickNum(flags["strong-buy"], preset.strongBuy), 0.501, 0.999),
-    weakSell: clamp(pickNum(flags["weak-sell"], preset.weakSell), 0.501, 0.999),
-
-    shorts: Boolean(flags.shorts),
-    shortBuy: clamp(pickNum(flags["short-buy"], preset.shortBuy), 0.001, 0.499),
-    shortSell: clamp(pickNum(flags["short-sell"], preset.shortSell), 0.001, 0.499),
-
-    minTrade: Math.max(0, pickNum(flags["min-trade"], preset.minTrade)),
-    minShares: Math.max(1, Math.floor(Number(flags["min-shares"]))),
-    maxBuyPerCycle: clamp(pickNum(flags["max-buy-per-cycle"], preset.maxBuyPerCycle), 0.01, 1),
-
-    rotate: Boolean(flags.rotate),
-    takeProfit: Boolean(flags["take-profit"]),
-    takeProfitPct: Math.max(0, Number(flags["take-profit-pct"])),
-    stopLoss: Boolean(flags["stop-loss"]),
-    stopLossPct: Math.max(0, Number(flags["stop-loss-pct"])),
-
-    topUp: Boolean(flags["top-up"]),
-    topUpBuy: clamp(pickNum(flags["top-up-buy"], preset.topUpBuy), 0.501, 0.999),
-
-    underinvestedThreshold: clamp(pickNum(flags["underinvested-threshold"], preset.underinvestedThreshold), 0.01, 1),
-    underinvestedBuyBonus: clamp(pickNum(flags["underinvested-buy-bonus"], preset.underinvestedBuyBonus), 0, 0.20),
-    underinvestedCycleBonus: clamp(pickNum(flags["underinvested-cycle-bonus"], preset.underinvestedCycleBonus), 0, 1),
-
-    capacityDeploy: Boolean(flags["capacity-deploy"]),
-    capacityBuy: clamp(pickNum(flags["capacity-buy"], preset.capacityBuy), 0.501, 0.999),
-    capacityCycleBonus: clamp(pickNum(flags["capacity-cycle-bonus"], preset.capacityCycleBonus), 0, 1),
-
-    cycleMs: Math.max(1000, Number(flags["cycle-ms"])),
-    autoUpgrade: Boolean(flags["auto-upgrade"]),
-    liquidate: Boolean(flags.liquidate),
-    noTail: Boolean(flags["no-tail"]),
-    debug: Boolean(flags.debug),
-
-    showWatch: Boolean(flags["show-watch"]),
-    showTrades: Boolean(flags["show-trades"]),
-    showDiagnostics: Boolean(flags["show-diagnostics"]),
-    maxPositions: Math.max(3, Math.floor(Number(flags["max-positions"]))),
-    maxWatch: Math.max(1, Math.floor(Number(flags["max-watch"]))),
-    maxTrades: Math.max(1, Math.floor(Number(flags["max-trades"]))),
-
-    positionsSort: normalizeSort(flags["positions-sort"]),
-    minPositionValue: Math.max(0, Number(flags["min-position-value"])),
+    mode: "aggressive",
+    reserve: 1e9, maxPortfolio: 0.98, maxPerStock: 0.40,
+    buy: 0.535, sell: 0.505, strongBuy: 0.61, weakSell: 0.515,
+    shorts: reset.currentNode === 8 || (reset.ownedSF.get(8) ?? 0) >= 2,
+    shortBuy: 0.465, shortSell: 0.495,
+    minTrade: 5e7, minShares: 1, maxBuyPerCycle: 0.85,
+    rotate: true, takeProfit: false, takeProfitPct: 0.35,
+    stopLoss: true, stopLossPct: 0.08,
+    topUp: true, topUpBuy: 0.535,
+    underinvestedThreshold: 0.80, underinvestedBuyBonus: 0.025,
+    underinvestedCycleBonus: 0.15, capacityDeploy: true,
+    capacityBuy: 0.525, capacityCycleBonus: 0.15,
+    cycleMs: 6000, autoUpgrade: true, noTail: false, debug: false,
+    showWatch: false, showTrades: false, showDiagnostics: true,
+    maxPositions: 12, maxWatch: 6, maxTrades: 4,
+    positionsSort: "value", minPositionValue: 0,
   };
 
   if (!CFG.noTail) {
@@ -133,10 +47,6 @@ export async function main(ns) {
 
   const symbols = S.getSymbols();
 
-  if (CFG.liquidate) {
-    liquidateAll(ns, symbols, CFG);
-    return;
-  }
 
   let rows = symbols.map((sym) => snapshot(ns, sym, CFG)).filter(Boolean);
   let totals = accountTotals(ns, rows, CFG);
@@ -154,14 +64,17 @@ export async function main(ns) {
     lastAction: "starting",
     tradeLog: [],
     diag: emptyDiag(),
+    cycle: 0,
+    lastExit: new Map(),
   };
 
-  ns.tprint(`stonks-v6.js started. mode=${CFG.mode}, startWealth=${money(state.startWealth)}, shorts=${CFG.shorts}`);
+  ns.tprint(`stonks.js started. mode=${CFG.mode}, startWealth=${money(state.startWealth)}, shorts=${CFG.shorts}`);
 
   while (true) {
     try {
       if (CFG.autoUpgrade) tryBuyAccess(ns);
 
+      state.cycle++;
       rows = symbols.map((sym) => snapshot(ns, sym, CFG)).filter(Boolean);
       for (const row of rows) exitPositions(ns, row, CFG, state);
 
@@ -176,39 +89,12 @@ export async function main(ns) {
       printStatus(ns, rows, totals, CFG, state);
     } catch (e) {
       ns.print(`ERROR: ${String(e)}`);
-      ns.tprint(`stonks-v6.js ERROR: ${String(e)}`);
+      ns.tprint(`stonks.js ERROR: ${String(e)}`);
       await ns.sleep(CFG.cycleMs);
     }
 
     await waitForStockTick(ns, CFG.cycleMs);
   }
-}
-
-function getPreset(mode) {
-  const presets = {
-    conservative: {
-      reserve: 1e9, maxPortfolio: 0.70, maxPerStock: 0.10,
-      buy: 0.585, sell: 0.525, strongBuy: 0.65, weakSell: 0.535,
-      shortBuy: 0.415, shortSell: 0.475, minTrade: 2e8, maxBuyPerCycle: 0.15,
-      topUpBuy: 0.60, underinvestedThreshold: 0.50, underinvestedBuyBonus: 0.01,
-      underinvestedCycleBonus: 0.10, capacityBuy: 0.575, capacityCycleBonus: 0.10,
-    },
-    normal: {
-      reserve: 1e9, maxPortfolio: 0.90, maxPerStock: 0.25,
-      buy: 0.555, sell: 0.515, strongBuy: 0.64, weakSell: 0.53,
-      shortBuy: 0.445, shortSell: 0.485, minTrade: 1e8, maxBuyPerCycle: 0.50,
-      topUpBuy: 0.555, underinvestedThreshold: 0.65, underinvestedBuyBonus: 0.02,
-      underinvestedCycleBonus: 0.30, capacityBuy: 0.535, capacityCycleBonus: 0.30,
-    },
-    aggressive: {
-      reserve: 1e9, maxPortfolio: 0.98, maxPerStock: 0.40,
-      buy: 0.535, sell: 0.505, strongBuy: 0.61, weakSell: 0.515,
-      shortBuy: 0.465, shortSell: 0.495, minTrade: 5e7, maxBuyPerCycle: 0.85,
-      topUpBuy: 0.535, underinvestedThreshold: 0.80, underinvestedBuyBonus: 0.025,
-      underinvestedCycleBonus: 0.15, capacityBuy: 0.515, capacityCycleBonus: 0.15,
-    },
-  };
-  return presets[mode] || presets.normal;
 }
 
 function snapshot(ns, sym, CFG) {
@@ -262,6 +148,7 @@ function exitPositions(ns, row, CFG, state) {
         const pnl = expectedGain - row.longBasis;
         state.realizedPnl += pnl;
         state.longSells++;
+        state.lastExit.set(row.sym, state.cycle);
         if (pnl >= 0) state.realizedWins++; else state.realizedLosses++;
         const reason = forecastBad ? "forecast" : rotateOut ? "rotate" : stopLoss ? "stop" : "profit";
         recordTrade(state, `SELL LONG ${row.sym} ${shares(row.longShares)} ${money(pnl)} reason=${reason}`);
@@ -269,7 +156,7 @@ function exitPositions(ns, row, CFG, state) {
     }
   }
 
-  if (CFG.shorts && row.shortShares >= CFG.minShares) {
+  if (row.shortShares >= CFG.minShares) {
     const forecastBad = row.forecast > CFG.shortSell;
     const rotateOut = CFG.rotate && row.forecast > 1 - CFG.weakSell;
     const stopLoss = CFG.stopLoss && row.shortPnlPct <= -CFG.stopLossPct;
@@ -282,6 +169,7 @@ function exitPositions(ns, row, CFG, state) {
         const pnl = expectedGain - row.shortBasis;
         state.realizedPnl += pnl;
         state.shortSells++;
+        state.lastExit.set(row.sym, state.cycle);
         if (pnl >= 0) state.realizedWins++; else state.realizedLosses++;
         const reason = forecastBad ? "forecast" : rotateOut ? "rotate" : stopLoss ? "stop" : "profit";
         recordTrade(state, `COVER SHORT ${row.sym} ${shares(row.shortShares)} ${money(pnl)} reason=${reason}`);
@@ -297,7 +185,7 @@ function enterPositions(ns, rows, totals, CFG, state) {
   if (cashRoom < CFG.minTrade || portfolioRoom < CFG.minTrade) return;
 
   const underinvested = totals.stockPct < CFG.maxPortfolio * CFG.underinvestedThreshold;
-  const effectiveBuy = underinvested ? Math.max(0.501, CFG.buy - CFG.underinvestedBuyBonus) : CFG.buy;
+  const effectiveBuy = underinvested ? Math.max(CFG.weakSell + 0.005, CFG.buy - CFG.underinvestedBuyBonus) : CFG.buy;
   const capacityMode = CFG.capacityDeploy && underinvested;
   const openBuyFloor = capacityMode ? Math.min(effectiveBuy, CFG.capacityBuy) : effectiveBuy;
   const topUpFloor = capacityMode ? Math.min(CFG.topUpBuy, CFG.capacityBuy) : CFG.topUpBuy;
@@ -308,6 +196,7 @@ function enterPositions(ns, rows, totals, CFG, state) {
   const candidates = buildCandidates(rows, totals, CFG, openBuyFloor, topUpFloor).sort((a, b) => b.score - a.score);
 
   for (const c of candidates) {
+    if (state.cycle - (state.lastExit.get(c.sym) ?? -Infinity) < 5) continue;
     cashRoom = Math.max(0, ns.getServerMoneyAvailable("home") - CFG.reserve);
     const remaining = Math.max(0, cycleBudget - spent);
     if (cashRoom < CFG.minTrade || portfolioRoom < CFG.minTrade || remaining < CFG.minTrade) break;
@@ -484,10 +373,10 @@ function liquidateAll(ns, symbols, CFG) {
 
 function tryBuyAccess(ns) {
   const S = ns.stock;
-  try { if (!S.hasTixApiAccess()) S.purchaseTixApi(); } catch {}
   try { if (!S.hasWseAccount()) S.purchaseWseAccount(); } catch {}
-  try { if (S.hasTixApiAccess() && !S.has4SDataTixApi()) S.purchase4SMarketDataTixApi(); } catch {}
+  try { if (S.hasWseAccount() && !S.hasTixApiAccess()) S.purchaseTixApi(); } catch {}
   try { if (S.hasWseAccount() && !S.has4SData()) S.purchase4SMarketData(); } catch {}
+  try { if (S.hasTixApiAccess() && S.has4SData() && !S.has4SDataTixApi()) S.purchase4SMarketDataTixApi(); } catch {}
 }
 
 function printStatus(ns, rows, totals, CFG, state) {
@@ -503,7 +392,7 @@ function printStatus(ns, rows, totals, CFG, state) {
     CFG.positionsSort
   );
 
-  ns.print(`=== stonks-v6.js | ${CFG.mode} | ${ns.format.time(uptime)} ===`);
+  ns.print(`=== stonks.js | ${CFG.mode} | ${ns.format.time(uptime)} ===`);
   ns.print(`Wealth ${money(totals.wealth)}  Net ${money(net)}  Cash ${money(totals.cash)}  Stocks ${money(totals.stockValue)} (${pct(totals.stockPct)})`);
   ns.print(`PnL ${money(totalPnl)} (R:${money(state.realizedPnl)} U:${money(totals.unrealizedPnl)})  W/L ${state.realizedWins}/${state.realizedLosses} (${closed ? pct(state.realizedWins / closed) : "0%"})`);
   ns.print(`Last: ${truncate(state.lastAction, 95)}`);
