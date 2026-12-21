@@ -52,3 +52,5 @@ Remote paths must be relative, without Windows drive prefixes or `..` components
 ## Logging
 
 Logs go to the terminal and `~/.local/state/bbrs/logs/`; missing directories are created. If file logging cannot be opened, `bbrs` warns and continues with terminal logging. Files are named `bbrs_log_<timestamp>.log` and rotate at 10 MiB with up to five backups.
+
+With `--verbose`, debug logs include connection IDs, peer addresses, handshake and session lifecycle events, and Remote API method names. Request contents and file contents are not logged.

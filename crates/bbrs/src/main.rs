@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 static LOGGER: std::sync::OnceLock<logging::Logger> = std::sync::OnceLock::new();
@@ -26,7 +26,7 @@ macro_rules! log {
     }};
 }
 
-struct Remote(Client);
+struct Remote(Client, u64);
 fn reserve_connection(active: &AtomicBool) -> bool {
     active
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -40,6 +40,11 @@ fn stop_connection(stopping: &AtomicBool, current: &Mutex<Option<TcpStream>>) {
 }
 impl RemoteApi for Remote {
     fn get_all_file_metadata(&mut self, host: &str) -> Result<Vec<String>, String> {
+        log!(
+            debug,
+            "connection {}: requesting getAllFileMetadata",
+            self.1
+        );
         let value = self.0.get_all_file_metadata(host)?;
         let entries = value.as_array().ok_or("metadata result is not an array")?;
         entries
@@ -53,6 +58,7 @@ impl RemoteApi for Remote {
             .collect()
     }
     fn push_file(&mut self, host: &str, path: &str, content: &str) -> Result<(), String> {
+        log!(debug, "connection {}: requesting pushFile", self.1);
         self.0.push_file(host, path, content)
     }
 }
@@ -109,11 +115,13 @@ fn report(summary: bbrs_sync::Summary) {
 
 fn serve(
     stream: TcpStream,
+    id: u64,
     config: Config,
     active: Arc<AtomicBool>,
     current: Arc<Mutex<Option<TcpStream>>>,
     stopping: Arc<AtomicBool>,
 ) {
+    let started = Instant::now();
     struct Guard(Arc<AtomicBool>, Arc<Mutex<Option<TcpStream>>>);
     impl Drop for Guard {
         fn drop(&mut self) {
@@ -122,11 +130,17 @@ fn serve(
         }
     }
     let _guard = Guard(active, current);
-    if let Err(e) = serve_inner(stream, &config, &stopping) {
+    if let Err(e) = serve_inner(stream, &config, &stopping, id) {
+        log!(debug, "connection {id}: session error: {e}");
         if !stopping.load(Ordering::Acquire) {
             log!(warn, "connection ended: {e}");
         }
     }
+    log!(
+        debug,
+        "connection {id}: session ended after {:?}",
+        started.elapsed()
+    );
 }
 
 fn prepare_stream(stream: &TcpStream) -> std::io::Result<()> {
@@ -134,23 +148,30 @@ fn prepare_stream(stream: &TcpStream) -> std::io::Result<()> {
     stream.set_nonblocking(false)
 }
 
-fn serve_inner(stream: TcpStream, config: &Config, stopping: &AtomicBool) -> Result<(), String> {
+fn serve_inner(
+    stream: TcpStream,
+    config: &Config,
+    stopping: &AtomicBool,
+    id: u64,
+) -> Result<(), String> {
     prepare_stream(&stream).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
-    let socket = tungstenite::accept(stream).map_err(|e| e.to_string())?;
+    let socket = tungstenite::accept(stream).map_err(|e| format!("WebSocket handshake: {e}"))?;
+    log!(debug, "connection {id}: WebSocket handshake completed");
     let options = options(config)?;
-    run_session(socket, options, stopping)
+    run_session(socket, options, stopping, id)
 }
 
 fn run_session(
     socket: tungstenite::WebSocket<TcpStream>,
     options: Options,
     stopping: &AtomicBool,
+    id: u64,
 ) -> Result<(), String> {
     use notify::Watcher;
-    let mut remote = Remote(Client::new(socket).map_err(|e| e.to_string())?);
+    let mut remote = Remote(Client::new(socket).map_err(|e| e.to_string())?, id);
     let cache_path = options.cache_path.as_ref().unwrap();
     let mut state = match std::fs::read(cache_path) {
         Ok(data) => match serde_json::from_slice::<State>(&data) {
@@ -303,6 +324,11 @@ fn run_session(
             )?);
             heartbeat = std::time::Instant::now();
         } else if heartbeat.elapsed() >= Duration::from_secs(5) {
+            log!(
+                debug,
+                "connection {}: requesting getFileNames (heartbeat)",
+                remote.1
+            );
             remote.0.get_file_names(&options.host)?;
             heartbeat = std::time::Instant::now();
         }
@@ -342,6 +368,7 @@ fn run() -> Result<(), String> {
     })
     .map_err(|e| e.to_string())?;
     let mut worker: Option<thread::JoinHandle<()>> = None;
+    let mut next_connection_id = 0u64;
     while !stopping.load(Ordering::Acquire) {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -354,7 +381,18 @@ fn run() -> Result<(), String> {
                 continue;
             }
         };
+        next_connection_id = next_connection_id.wrapping_add(1);
+        let id = next_connection_id;
+        log!(
+            debug,
+            "connection {id}: accepted TCP peer {:?}",
+            stream.peer_addr()
+        );
         if !reserve_connection(&active) {
+            log!(
+                debug,
+                "connection {id}: rejected because a session is active"
+            );
             log!(warn, "rejecting additional connection");
             continue;
         }
@@ -370,7 +408,7 @@ fn run() -> Result<(), String> {
             let _: thread::Result<()> = previous.join();
         }
         worker = Some(thread::spawn(move || {
-            serve(stream, config, active, current, stopping)
+            serve(stream, id, config, active, current, stopping)
         }));
     }
     if let Some(worker) = worker {
@@ -460,7 +498,7 @@ mod tests {
         let worker = thread::spawn(move || {
             let socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
             done_tx
-                .send(run_session(socket, options, &worker_stop))
+                .send(run_session(socket, options, &worker_stop, 1))
                 .unwrap();
         });
         let (mut game, _) =
@@ -498,7 +536,7 @@ mod tests {
         };
         let worker = thread::spawn(move || {
             let socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
-            run_session(socket, options, &AtomicBool::new(false))
+            run_session(socket, options, &AtomicBool::new(false), 1)
         });
         let (mut game, _) =
             tungstenite::client(format!("ws://{addr}"), TcpStream::connect(addr).unwrap()).unwrap();
@@ -559,7 +597,7 @@ mod tests {
         };
         let worker = thread::spawn(move || {
             let socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
-            run_session(socket, options, &AtomicBool::new(false))
+            run_session(socket, options, &AtomicBool::new(false), 1)
         });
         let (mut game, _) =
             tungstenite::client(format!("ws://{addr}"), TcpStream::connect(addr).unwrap()).unwrap();

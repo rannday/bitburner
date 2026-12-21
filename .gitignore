@@ -1,11 +1,1 @@
-# Editor and OS files
-.DS_Store
-.idea/
-.vscode/
-*.swp
-
-# Rust build artifacts and task-local Cargo cache
 target/
-.cargo-work/
-.cargo-local/
-target-*/
