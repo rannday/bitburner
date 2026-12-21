@@ -2,11 +2,11 @@
 
 ## Configuration files
 
-`bbrs` reads `~/.config/bbrs.json` when present on Linux, Windows, and macOS. It then reads `<reporoot>/.bbrs.json` as a project override. The repository is the nearest ancestor containing `.git`; if none exists, the source directory is used. The CLI `--source`, or otherwise the user config source, determines which project file to load. If neither specifies a source, the current directory determines the project.
+`bbrs` reads `~/.config/bbrs.toml` when present on Linux, Windows, and macOS. It then reads `<reporoot>/.bbrs.toml` as a project override. The repository is the nearest ancestor containing `.git`; if none exists, the source directory is used. The CLI `--source`, or otherwise the user config source, determines which project file to load. If neither specifies a source, the current directory determines the project.
 
-Use `--config` (or `-c`) to select a JSON file instead of the project override. The explicit file must exist. Precedence is defaults, user config, project or explicit config, then CLI options. Relative paths are resolved from the current working directory. CLI `--include` or `--ignore` replaces that config file’s corresponding list; the built-in patterns still apply. Environment variables are not read as configuration. Existing source-local `.bbrs/config.json` and HCL files are not loaded. Unknown settings and invalid JSON cause an error. Remove any old `delete` setting; remote deletion is no longer supported.
+Use `--config` (or `-c`) to select a TOML file instead of the project override. The explicit file must exist. Precedence is defaults, user config, project or explicit config, then CLI options. Relative paths are resolved from the current working directory. CLI `--include` or `--ignore` replaces the configured list; built-in patterns still apply. Environment variables are not read as configuration. Unknown settings and invalid TOML cause an error. Existing JSON configuration is not loaded; convert it to TOML manually.
 
-| JSON setting | CLI option | Purpose and default |
+| TOML setting | CLI option | Purpose and default |
 | --- | --- | --- |
 | `source` | `-s`, `--source` | Local source directory; required through the CLI or a configuration file. |
 | `destination` | `-d`, `--destination` | Relative directory in Bitburner; `bbrs` by default. |
@@ -21,28 +21,26 @@ Use `--config` (or `-c`) to select a JSON file instead of the project override. 
 
 Example:
 
-```json
-{
-  "source": "./src",
-  "listen": "127.0.0.1",
-  "port": 12525,
-  "destination": "scripts",
-  "target": "home",
-  "include": ["*.txt", "*.ns"],
-  "ignore": ["vendor", "tmp,*.map"],
-  "verbose": false
-}
+```toml
+source = "./src"
+listen = "127.0.0.1"
+port = 12525
+destination = "scripts"
+target = "home"
+include = ["*.txt", "*.ns"]
+ignore = ["vendor", "tmp", "*.map"]
+verbose = false
 ```
 
 ## File selection
 
-`*.js` and `*.ts` are included by default. `*.d.ts` files are always excluded. Additional includes extend the defaults. The default ignored paths are `.bbrs`, `.bbrs.json`, `.git`, `target`, `node_modules`, `dist`, `build`, `.zed`, `.vscode`, `.idea`, `coverage`, `tmp`, and `temp`. Additional ignores extend this set.
+`*.js` and `*.ts` are included by default. `*.d.ts` files are always excluded. Additional includes extend the defaults. The default ignored paths are `.bbrs`, `.bbrs.json`, `.bbrs.toml`, `.git`, `target`, `node_modules`, `dist`, `build`, `.zed`, `.vscode`, `.idea`, `coverage`, `tmp`, and `temp`. Additional ignores extend this set.
 
-Patterns use Go `path.Match` glob rules against slash-normalized relative paths and base names. Ignore matching is case-insensitive. Both options accept repeated flags and comma-separated patterns:
+Patterns support `*`, `?`, character classes, and escapes against slash-normalized relative paths and base names. Ignore matching is case-insensitive. Both options accept comma-separated patterns:
 
 ```sh
-bbrs --source ./src --include '*.txt' --include '*.ns,*.script'
-bbrs --source ./src --ignore vendor --ignore 'tmp,*.map'
+bbrs --source ./src --include '*.txt,*.ns,*.script'
+bbrs --source ./src --ignore 'vendor,tmp,*.map'
 ```
 
 ## Sync and cache

@@ -6,13 +6,19 @@
 
 ## Install
 
-With the Go version specified in `go.mod`, run from this repository:
+Install Rust and Cargo, then install from GitHub:
 
 ```sh
-go install ./cmd/bbrs
+cargo install --git https://github.com/rannday/bitburner.git --locked bbrs
 ```
 
-Ensure your Go binary directory is on your PATH. You can also build locally with `make build` on systems with Make and a POSIX shell.
+The GitHub command installs from the repository's default branch. Add `--branch <name>` to install from another branch. To install the current local checkout instead, run from the repository root:
+
+```sh
+cargo install --path crates/bbrs --locked
+```
+
+Ensure Cargo's binary directory (normally `~/.cargo/bin`, or `%USERPROFILE%\.cargo\bin` on Windows) is on your PATH. Run `bbrs --help` to verify the installation.
 
 ## Connect and sync
 
@@ -30,19 +36,17 @@ By default, files go to `bbrs` on the `home` server. JavaScript and TypeScript f
 
 ## Configuration
 
-Pass options on the command line or use a JSON file. For example:
+Pass options on the command line or use a TOML file. For example:
 
-```json
-{
-  "source": "./src",
-  "destination": "scripts",
-  "target": "home",
-  "include": ["*.txt"],
-  "ignore": ["vendor"]
-}
+```toml
+source = "./src"
+destination = "scripts"
+target = "home"
+include = ["*.txt"]
+ignore = ["vendor"]
 ```
 
-User settings load from `~/.config/bbrs.json`. Place project overrides in `<reporoot>/.bbrs.json`, or use `bbrs --config ./config.json` to select a file. CLI options take precedence. Run `bbrs --help` for available flags.
+User settings load from `~/.config/bbrs.toml`. Place project overrides in `<reporoot>/.bbrs.toml`, or use `bbrs --config ./config.toml` to select a file. CLI options take precedence. Run `bbrs --help` for available flags.
 
 Logs go to the terminal and `~/.local/state/bbrs/logs/`. Sync cache files are stored under `~/.local/state/bbrs/cache/`. These paths apply on Linux, Windows, and macOS.
 

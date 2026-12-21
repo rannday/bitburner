@@ -18,6 +18,9 @@
 
 ## Development
 
+- For Rust semantic navigation, references, diagnostics, and refactoring, use rust-analyzer through the MCP server when available; use `rust-src` when inspecting standard library definitions. Fall back to native tools when needed.
+- For Rust changes, run `cargo fmt --all -- --check`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets`; use `cargo fmt --all` to format changes. Run focused checks during development.
+- Use `cargo audit` for dependency vulnerability checks when dependency changes or security review make it relevant; report unavailable or outdated advisory data rather than treating an incomplete scan as a pass.
 - Go module: `github.com/rannday/bbrs`; the Go version is specified in `go.mod`.
 - Run `go test ./...` and `go vet ./...` for Go changes; use `gofmt` on changed Go files. Run focused tests while developing.
 - `make build`, `make install`, and `make release` inject `internal/version.Version`; release builds target Linux, Windows, and macOS on amd64 and arm64. The Makefile uses POSIX shell syntax.

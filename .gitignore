@@ -4,11 +4,8 @@
 .vscode/
 *.swp
 
-# Go
-bin/
-dist/
-*.test
-*.out
-coverage.*
-
-tmp/
+# Rust build artifacts and task-local Cargo cache
+target/
+.cargo-work/
+.cargo-local/
+target-*/

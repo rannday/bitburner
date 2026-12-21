@@ -1,0 +1,3 @@
+[workspace]
+resolver = "2"
+members = ["crates/bitburner-protocol", "crates/bbrs-config", "crates/bbrs-sync", "crates/bbrs"]
