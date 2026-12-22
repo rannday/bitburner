@@ -1,18 +1,22 @@
 const CONFIG = {
   spacing: 100,
   homeReserve: 128,
-  maxActiveBatches: 7500,
+  maxActiveBatches: 12500,
   replanInterval: 60000,
   maxTargets: 0,
 
   discoveryInterval: 10000,
   heartbeatInterval: 2000,
 
-  ramLimit: 0.98,
-  targetUtilization: 0.95,
+  //ramLimit: 0.98,
+  //targetUtilization: 0.95,
+  ramLimit: 0.99,
+  targetUtilization: 0.98,
 
-  minHackChance: 0.90,
-  maxHackFraction: 0.90,
+  //minHackChance: 0.90,
+  //maxHackFraction: 0.90,
+  minHackChance: 0.75,
+  maxHackFraction: 0.95,
 
   prepMoneyRatio: 0.999,
   prepSecurityTolerance: 0.001,
@@ -21,8 +25,10 @@ const CONFIG = {
   recoverySecurityTolerance: 0.05,
 
   maxLaunchesPerTick: 24,
-  maxPrepTargets: 6,
-  maxIdlePrepTargets: 24,
+  //maxPrepTargets: 6,
+  //maxIdlePrepTargets: 24,
+  maxPrepTargets: 10,
+  maxIdlePrepTargets: 30,
 
   launchLead: 200,
   completionGrace: 500,
@@ -1235,7 +1241,7 @@ export async function main(ns) {
   // Adaptive batch admission
   // --------------------------------------------------
 
-  function rankedPlans(s) {
+  /*function rankedPlans(s) {
     const u = totalCapacity > 0
       ? 1 - totalFree /
         (totalCapacity * cfg.ramLimit)
@@ -1272,6 +1278,29 @@ export async function main(ns) {
         pressure *
           p.efficiency / maxEfficiency;
 
+      return score(b) - score(a);
+    });
+  }*/
+
+  function rankedPlans(s) {
+    const u = totalCapacity > 0
+      ? 1 - totalFree / (totalCapacity * cfg.ramLimit)
+      : 1;
+
+    // Stay income-heavy until RAM is nearly full.
+    // Only then shift hard toward efficiency.
+    const pressure = Math.max(
+      0,
+      Math.min(1, (u - 0.80) / 0.18)
+    );
+
+    const maxIncome = Math.max(EPS, ...s.plans.map(p => p.income));
+    const maxEfficiency = Math.max(EPS, ...s.plans.map(p => p.efficiency));
+
+    return [...s.plans].sort((a, b) => {
+      const score = p =>
+        (1 - pressure) * p.income / maxIncome +
+        pressure * p.efficiency / maxEfficiency;
       return score(b) - score(a);
     });
   }
